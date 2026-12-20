@@ -43,39 +43,53 @@ fn main() {
     let mut parser = lenniscript::parser::Parser::new();
     let ast = parser.produceAst(&source);
     println!("Geparster Code: {:?}", &ast);
+    let mut type_checker = lenniscript::typechecker::TypeChecker::new();
+    if let Err(error) = type_checker.check_program(&ast) {
+        eprintln!("Type error: {:?}", error);
+        std::process::exit(1);
+    }
 
     // Compiler initialisieren
     let mut compiler = Compiler::new();
 
     // AST kompilieren
-    let compiled_output = compiler.compile_programm(&ast);
+    let compiled_output = match compiler.compile_programm(&ast) {
+        Ok(output) => output,
+        Err(error) => {
+            eprintln!("Compiler error: {}", error);
+            std::process::exit(1);
+        }
+    };
 
-    // Speichern der kompilierten Ausgabe in eine JavaScript-Datei
-    let js_output_path = "temp_output.js";
-    let mut output_file =
-        fs::File::create(js_output_path).expect("Konnte temporäre Ausgabedatei nicht erstellen");
-    output_file
-        .write_all(compiled_output.as_bytes())
-        .expect("Konnte nicht in temporäre Ausgabedatei schreiben");
-
-    // Ausführen des generierten JavaScript-Codes mit Node.js - wichtige Änderung hier:
+    // Keep the program's stdin available and never overwrite an existing file.
+    let js_output_path = format!("temp_output_{}.js", std::process::id());
+    let mut output_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&js_output_path)
+        .expect("Could not create temporary JavaScript file");
+    if let Err(error) = output_file.write_all(compiled_output.as_bytes()) {
+        drop(output_file);
+        let _ = fs::remove_file(&js_output_path);
+        eprintln!("Could not write generated JavaScript: {}", error);
+        std::process::exit(1);
+    }
+    drop(output_file);
     println!("\nAusgabe des Programms:");
-
-    // Diese Methode führt den Befehl mit direkter Weiterleitung der Ein-/Ausgabe aus
-    let status = Command::new("node")
-        .arg(js_output_path)
-        .spawn()
-        .expect("Fehler beim Starten von Node.js")
-        .wait()
-        .expect("Fehler beim Ausführen des JavaScript-Codes");
-
-    // Löschen der temporären Datei
-    fs::remove_file(js_output_path).ok();
-
+    let result = Command::new("node").arg(&js_output_path).status();
+    let _ = fs::remove_file(&js_output_path);
+    let status = match result {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("Could not run Node.js: {}", error);
+            std::process::exit(1);
+        }
+    };
     if !status.success() {
         eprintln!(
             "\nProgramm wurde mit Fehlercode beendet: {}",
             status.code().unwrap_or(-1)
         );
+        std::process::exit(status.code().unwrap_or(1));
     }
 }

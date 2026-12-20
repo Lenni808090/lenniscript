@@ -1,1 +1,4 @@
 /target
+
+# Temporary output written by ls-run
+/temp_output_*.js
